@@ -9,26 +9,33 @@ import { GeoBuilder, rng, hash, srgb, makeCanvas } from './util.js';
 // species ids from the data pipeline
 const SP = { COMUM: 0, MANGUEIRA: 1, OITI: 2, COQUEIRO: 3, IMPERIAL: 4, IPE: 5, FLAMBOYANT: 6, EUCALIPTO: 7, MATA: 8, SECA: 9, ARBUSTO: 10 };
 
-function leafTexture() {
+/** A clump of leaves on a transparent background (for the leaf cards of the near trees). */
+function leafClusterTexture() {
   const S = 256, [c, g] = makeCanvas(S, S);
   g.clearRect(0, 0, S, S);
-  const R = rng(77);
-  for (let i = 0; i < 950; i++) {
-    const x = R() * S, y = R() * S, l = 6 + R() * 9, w = l * (0.38 + R() * 0.2), a = R() * Math.PI * 2;
-    const v = 150 + R() * 105;
-    g.fillStyle = `rgb(${v * 0.92 | 0},${v | 0},${v * 0.82 | 0})`;
-    g.save(); g.translate(x, y); g.rotate(a);
+  const R = rng(91);
+  // a few twigs first
+  g.strokeStyle = 'rgba(70,58,44,1)'; g.lineWidth = 2;
+  for (let k = 0; k < 6; k++) { const a = R() * Math.PI * 2; g.beginPath(); g.moveTo(S / 2, S / 2); g.lineTo(S / 2 + Math.cos(a) * S * 0.38, S / 2 + Math.sin(a) * S * 0.38); g.stroke(); }
+  // the centre is always filled (opaque core used by the inner crown blob)
+  g.fillStyle = 'rgb(150,170,120)'; g.beginPath(); g.arc(S / 2, S / 2, 14, 0, Math.PI * 2); g.fill();
+  for (let i = 0; i < 1100; i++) {
+    // denser in the middle, ragged at the border
+    const r = Math.pow(R(), 0.7) * S * 0.46, a = R() * Math.PI * 2;
+    const x = S / 2 + Math.cos(a) * r, y = S / 2 + Math.sin(a) * r;
+    const l = 9 + R() * 11, w = l * (0.36 + R() * 0.18), ang = a + (R() - 0.5) * 1.6;
+    const v = 120 + R() * 135, shade = 1 - r / (S * 0.6) * 0.35;
+    g.fillStyle = `rgb(${v * 0.9 * shade | 0},${v * shade | 0},${v * 0.74 * shade | 0})`;
+    g.save(); g.translate(x, y); g.rotate(ang);
     g.beginPath(); g.ellipse(0, 0, l / 2, w / 2, 0, 0, Math.PI * 2); g.fill();
-    g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(-l / 2, -0.4, l, 0.8);
+    g.fillStyle = 'rgba(0,0,0,0.16)'; g.fillRect(-l / 2, -0.4, l, 0.8);
     g.restore();
-    // wrap at edges for tiling
-    if (x < 12 || y < 12) { g.save(); g.translate(x + (x < 12 ? S : 0), y + (y < 12 ? S : 0)); g.rotate(a); g.fillStyle = `rgb(${v * 0.92 | 0},${v | 0},${v * 0.82 | 0})`; g.beginPath(); g.ellipse(0, 0, l / 2, w / 2, 0, 0, Math.PI * 2); g.fill(); g.restore(); }
   }
   const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 4;
   return t;
 }
+
 function frondTexture() {
   const W = 128, H = 512, [c, g] = makeCanvas(W, H);
   g.clearRect(0, 0, W, H);
@@ -83,6 +90,62 @@ function blobCrown(gb, seed, opts) {
   }
 }
 
+/**
+ * Crown of leaf cards: clumps of 3 crossed quads with the leaf-clump texture, placed in an
+ * ellipsoid (radii rx, ry, rz) around (0, cy, 0); normals point away from the crown centre so the
+ * crown is lit like a soft volume. Plus a small opaque inner blob so it never looks see-through.
+ */
+function cardCrown(gb, seed, { n, rx, ry, rz, cy = 0, size = 0.75, inner = 0.55 }) {
+  const R = rng(seed);
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    // points spread over the ellipsoid shell (Fibonacci) + jitter, a few inside
+    const k = (i + 0.5) / n, th = Math.acos(1 - 2 * k), ph = i * 2.399963 + R() * 0.4;
+    const shell = i % 5 === 0 ? 0.45 : 0.78 + R() * 0.22;
+    pts.push([Math.sin(th) * Math.cos(ph) * rx * shell, cy + Math.cos(th) * ry * shell * (Math.cos(th) < 0 ? 0.7 : 1), Math.sin(th) * Math.sin(ph) * rz * shell]);
+  }
+  for (const [px, py, pz] of pts) {
+    const sz = size * (0.8 + R() * 0.45);
+    const rot = R() * Math.PI;
+    // three cards through the clump centre: two vertical crossed + one tilted
+    const axes = [[Math.cos(rot), 0, Math.sin(rot)], [-Math.sin(rot), 0, Math.cos(rot)]];
+    const cards = [
+      [axes[0], [0, 1, 0]], [axes[1], [0, 1, 0]],
+      [axes[0], [axes[1][0] * 0.8, 0.6, axes[1][2] * 0.8]],
+    ];
+    for (const [u, v] of cards) {
+      const P = (a, b) => [px + (u[0] * a + v[0] * b) * sz, py + (u[1] * a + v[1] * b) * sz, pz + (u[2] * a + v[2] * b) * sz];
+      const quad = [P(-0.5, -0.5), P(0.5, -0.5), P(0.5, 0.5), P(-0.5, 0.5)];
+      const uvs = [[0, 0], [1, 0], [1, 1], [0, 1]];
+      const nrm = quad.map(q => { const dx = q[0], dy = (q[1] - cy) * 0.8 + 0.25, dz = q[2]; const l = Math.hypot(dx, dy, dz) || 1; return [dx / l, dy / l, dz / l]; });
+      const col = quad.map(q => { const ao = 0.6 + 0.4 * Math.max(0, Math.min(1, ((q[1] - cy) / ry) * 0.5 + 0.55)) * (0.75 + 0.25 * Math.hypot(q[0] / rx, q[2] / rz)); return [ao, ao, ao]; });
+      gb._grow(6);
+      for (const k of [0, 1, 2, 0, 2, 3]) gb.vert(quad[k], nrm[k], uvs[k], col[k], 1);
+    }
+  }
+  if (inner > 0) {
+    const base = new THREE.IcosahedronGeometry(1, 0), pos = base.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      gb._grow(1);
+      gb.vert([x * rx * inner, cy + y * ry * inner * 0.85, z * rz * inner], [x, y, z], [0.5, 0.5], [0.55, 0.55, 0.55], 1);
+    }
+  }
+}
+
+/** tapered limb from a (radius ra) to b (radius rb) */
+function limb(gb, a, b, ra, rb, sides, color) {
+  const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = Math.hypot(...d) || 1, u = d.map(x => x / L);
+  const s = Math.abs(u[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  let v1 = [u[1] * s[2] - u[2] * s[1], u[2] * s[0] - u[0] * s[2], u[0] * s[1] - u[1] * s[0]]; const l1 = Math.hypot(...v1); v1 = v1.map(x => x / l1);
+  const v2 = [u[1] * v1[2] - u[2] * v1[1], u[2] * v1[0] - u[0] * v1[2], u[0] * v1[1] - u[1] * v1[0]];
+  for (let k = 0; k < sides; k++) {
+    const a0 = k / sides * Math.PI * 2, a1 = (k + 1) / sides * Math.PI * 2;
+    const P = (c, r, an) => [c[0] + (v1[0] * Math.cos(an) + v2[0] * Math.sin(an)) * r, c[1] + (v1[1] * Math.cos(an) + v2[1] * Math.sin(an)) * r, c[2] + (v1[2] * Math.cos(an) + v2[2] * Math.sin(an)) * r];
+    gb.quad(P(a, ra, a0), P(a, ra, a1), P(b, rb, a1), P(b, rb, a0), [0, 0], [1, 0], [1, 1], [0, 1], color, null, null, 0);
+  }
+}
+
 function trunk(gb, h, r0, r1, sides, color, lean = [0, 0], y0 = -0.3) {
   for (let k = 0; k < sides; k++) {
     const a0 = k / sides * Math.PI * 2, a1 = (k + 1) / sides * Math.PI * 2;
@@ -102,6 +165,23 @@ function makeArchetypes(near, Q) {
   const broad = (seed, blobs, spread, flat, trunkH, r0) => {
     trunkH = 6;
     const gb = new GeoBuilder(true, true).enableExtra();
+    if (near && Q !== 'low') {
+      // leaf cards + branches reaching every clump area
+      const wide = spread > 0.7;
+      cardCrown(gb, seed, { n: wide ? 22 : 18, rx: wide ? 1.35 : 1.05, ry: wide ? 0.72 * flat : 0.95 * flat, rz: wide ? 1.3 : 1.05, cy: 0, size: wide ? 0.85 : 0.78 });
+      const tg = new GeoBuilder(true, true).enableExtra();
+      trunk(tg, -0.55, r0, r0 * 0.75, sides, bark, [0, 0], -trunkH);
+      const R = rng(seed + 5);
+      const nb = wide ? 5 : 4;
+      for (let k = 0; k < nb; k++) {
+        const a = k / nb * Math.PI * 2 + R() * 0.5, out = (wide ? 0.95 : 0.65) * (0.8 + R() * 0.3);
+        const mid = [Math.cos(a) * out * 0.45, -0.2 + R() * 0.15, Math.sin(a) * out * 0.45];
+        const tip = [Math.cos(a) * out, 0.12 + R() * 0.3, Math.sin(a) * out];
+        limb(tg, [0, -0.6, 0], mid, r0 * 0.62, r0 * 0.4, 5, bark);
+        limb(tg, mid, tip, r0 * 0.4, r0 * 0.14, 4, bark);
+      }
+      return merge(gb, tg);
+    }
     blobCrown(gb, seed, { blobs: near ? (Q === 'low' ? Math.min(blobs, 2) : blobs) : 1, spread, flat, detail: det });
     // trunk + two limbs reaching into the crown
     const tg = new GeoBuilder(true, true).enableExtra();
@@ -114,10 +194,11 @@ function makeArchetypes(near, Q) {
   };
   A.round = broad(11, 4, 0.55, 0.95, 1.6, 0.16);     // comum, oiti, mata
   A.wide = broad(23, 6, 0.75, 0.7, 1.2, 0.2);        // mangueira, flamboyant (umbrella)
-  A.bush = (() => { const gb = new GeoBuilder(true, true).enableExtra(); blobCrown(gb, 5, { blobs: near ? 3 : 1, spread: 0.6, flat: 0.8, detail: det }); return merge(gb); })();
+  A.bush = (() => { const gb = new GeoBuilder(true, true).enableExtra(); if (near && Q !== 'low') cardCrown(gb, 5, { n: 9, rx: 1.1, ry: 0.75, rz: 1.1, cy: 0, size: 0.8, inner: 0.6 }); else blobCrown(gb, 5, { blobs: near ? 3 : 1, spread: 0.6, flat: 0.8, detail: det }); return merge(gb); })();
   A.tall = (() => { // eucalyptus: pale tall trunk, narrow airy crown
     const gb = new GeoBuilder(true, true).enableExtra();
-    blobCrown(gb, 41, { blobs: near ? 4 : 1, spread: 0.35, flat: 1.6, detail: det });
+    if (near && Q !== 'low') cardCrown(gb, 41, { n: 14, rx: 0.75, ry: 1.5, rz: 0.75, cy: 0.1, size: 0.7, inner: 0.45 });
+    else blobCrown(gb, 41, { blobs: near ? 4 : 1, spread: 0.35, flat: 1.6, detail: det });
     const tg = new GeoBuilder(true, true).enableExtra();
     trunk(tg, 0.3, 0.05, 0.03, sides, barkLight, [0, 0], -10);
     return merge(gb, tg);
@@ -268,13 +349,13 @@ export function buildTrees(city, T, day, Q, palms = []) {
   });
 
   const time = day.uniforms.uTime;
-  const leaf = Q === 'low' ? null : leafTexture();
+  const leaf = Q === 'low' ? null : leafClusterTexture();
   const frond = frondTexture();
   const nearA = makeArchetypes(true, Q), farA = makeArchetypes(false, Q);
-  const crownMatNear = treeMaterial(leaf ? { map: leaf, alphaTest: 0.45, side: THREE.DoubleSide } : {}, time);
+  const crownMatNear = treeMaterial(leaf ? { map: leaf, alphaTest: 0.42, alphaToCoverage: true, side: THREE.DoubleSide } : {}, time);
   const crownMatFar = treeMaterial({}, time);
   const frondMat = treeMaterial({ map: frond, alphaTest: 0.4, side: THREE.DoubleSide }, time);
-  const depthLeaf = leaf ? new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leaf, alphaTest: 0.45 }) : null;
+  const depthLeaf = leaf ? new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leaf, alphaTest: 0.42 }) : null;
   const depthFrond = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: frond, alphaTest: 0.4 });
 
   const meshes = [];
