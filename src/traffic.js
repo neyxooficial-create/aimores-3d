@@ -237,6 +237,31 @@ export function carGeo(kind, lod = 0) {
     v.beam([-0.28, 0.86, 0], [-0.12, 1.42, 0], 0.36, SHIRT);                      // torso
     v.sphere(-0.06, 1.6, 0, 0.15, P, 1);                                         // helmet (paint colour)
     v.box(0.05, 0.1, 1.54, 1.64, -0.1, 0.1, GLASS, 4);                             // visor
+  } else if (kind === 'bike') {
+    const DARK = srgb(30, 30, 32), SKIN = srgb(180, 130, 100), JEANS = srgb(52, 66, 100);
+    // thin wheels (tyre ring + spokes look)
+    for (const wx of [0.55, -0.55]) for (const zz of [0.02, -0.02]) {
+      const r = 0.34, n = 12;
+      for (let k = 0; k < n; k++) {
+        const a0 = k / n * Math.PI * 2, a1 = (k + 1) / n * Math.PI * 2;
+        const P = (a, rr) => [wx + Math.cos(a) * rr, r + Math.sin(a) * rr, zz];
+        if (zz > 0) v.quad(P(a0, r), P(a1, r), P(a1, r * 0.86), P(a0, r * 0.86), TYRE); else v.quad(P(a0, r * 0.86), P(a1, r * 0.86), P(a1, r), P(a0, r), TYRE);
+      }
+      v.beam([wx, 0.34 - 0.3, zz * 0.5], [wx, 0.34 + 0.3, zz * 0.5], 0.012, RIM); v.beam([wx - 0.3, 0.34, zz * 0.5], [wx + 0.3, 0.34, zz * 0.5], 0.012, RIM);
+    }
+    // frame (paint colour), fork, handlebar, seat
+    v.beam([-0.55, 0.34, 0], [-0.05, 0.38, 0], 0.035, P, 1); v.beam([-0.05, 0.38, 0], [0.38, 0.78, 0], 0.035, P, 1);
+    v.beam([-0.55, 0.34, 0], [-0.18, 0.82, 0], 0.035, P, 1); v.beam([-0.18, 0.82, 0], [0.38, 0.8, 0], 0.035, P, 1);
+    v.beam([-0.05, 0.38, 0], [-0.18, 0.82, 0], 0.035, P, 1); v.beam([0.55, 0.34, 0], [0.4, 0.9, 0], 0.03, CHROME);
+    v.beam([0.4, 0.92, -0.25], [0.4, 0.92, 0.25], 0.025, DARK); v.box(-0.28, -0.08, 0.86, 0.92, -0.07, 0.07, SEAT);
+    // rider
+    for (const sd of [-1, 1]) {
+      v.beam([-0.15, 0.92, sd * 0.1], [0.05, 0.62, sd * 0.12], 0.12, JEANS); v.beam([0.05, 0.62, sd * 0.12], [-0.02, 0.22, sd * 0.12], 0.1, JEANS);
+      v.beam([-0.05, 1.38, sd * 0.17], [0.38, 0.95, sd * 0.24], 0.08, SKIN);
+    }
+    v.beam([-0.18, 0.92, 0], [-0.02, 1.45, 0], 0.3, P, 1);   // shirt (instance colour)
+    v.sphere(0.03, 1.6, 0, 0.11, SKIN, 0, 8, 4);
+    v.box(-0.06, 0.14, 1.66, 1.72, -0.1, 0.1, DARK);           // cap
   } else if (kind === 'bus') {
     const L = 6.0, W = 1.27;
     v.loft(ST(W, [
@@ -268,7 +293,7 @@ export function carGeo(kind, lod = 0) {
   return g;
 }
 
-const DIMS = { hatch: 3.9, sedan: 4.4, suv: 4.4, pickup: 4.5, moto: 2.0, bus: 12, truck: 7.8 };
+const DIMS = { hatch: 3.9, sedan: 4.4, suv: 4.4, pickup: 4.5, moto: 2.0, bike: 1.8, bus: 12, truck: 7.8 };
 const PAINT = [[[240, 240, 238], 34], [[178, 180, 184], 22], [[24, 24, 26], 14], [[96, 98, 102], 12], [[150, 24, 22], 7], [[22, 52, 110], 4], [[200, 190, 170], 3], [[40, 80, 50], 2], [[230, 170, 30], 2]];
 function paint(r) {
   let t = r * 100;
@@ -378,10 +403,10 @@ export class Traffic {
     // ------------------------------------------------------------ vehicles
     this.uniforms = { uLights: { value: 0 } };
     const mat = vehicleMaterial(this.uniforms);
-    this.kinds = ['hatch', 'sedan', 'suv', 'pickup', 'moto', 'bus', 'truck'];
+    this.kinds = ['hatch', 'sedan', 'suv', 'pickup', 'moto', 'bike', 'bus', 'truck'];
     const nMove = { low: 20, medium: 40, high: 60, ultra: 80 }[Q];
     const nPark = { low: 40, medium: 90, high: 150, ultra: 200 }[Q];
-    const pick = () => { const t = R(); return t < 0.3 ? 'hatch' : t < 0.48 ? 'sedan' : t < 0.6 ? 'suv' : t < 0.72 ? 'pickup' : 'moto'; };
+    const pick = () => { const t = R(); return t < 0.28 ? 'hatch' : t < 0.44 ? 'sedan' : t < 0.55 ? 'suv' : t < 0.66 ? 'pickup' : t < 0.88 ? 'moto' : 'bike'; };
     // moving cars
     this.cars = [];
     const trunkRoads = this.roads.filter((x, i) => live[i] && x.r.hw === 'trunk');
@@ -414,7 +439,7 @@ export class Traffic {
       const at = this.at(rd, s, side * (rd.w / 2 - 1.05));
       if (noPark && noPark(at.x, at.z)) continue;
       if (this.parked.some(p => Math.hypot(p.x - at.x, p.z - at.z) < 6)) continue;
-      const kind = R() < 0.12 ? 'moto' : pick() === 'moto' ? 'hatch' : pick();
+      const kind = R() < 0.12 ? 'moto' : (k => (k === 'moto' || k === 'bike') ? 'hatch' : k)(pick());
       this.parked.push({ kind, x: at.x, z: at.z, yaw: Math.atan2(-at.dz * side, at.dx * side) + (R() - 0.5) * 0.04, color: new THREE.Color().setRGB(...srgb(...paint(R()))) });
     }
     // instanced meshes per kind
@@ -432,7 +457,7 @@ export class Traffic {
         im.castShadow = false; im.receiveShadow = true;
         im.frustumCulled = false;
         im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        const blob = contactShadows(geo, counts[kind], kind === 'moto' ? 0.4 : 0.6);
+        const blob = contactShadows(geo, counts[kind], kind === 'moto' || kind === 'bike' ? 0.4 : 0.6);
         this.inst[kind] = { im, n: 0, blob };
         this.group.add(im); this.group.add(blob);
       }
@@ -506,7 +531,7 @@ export class Traffic {
     return { ri: o.i, dir: o.end === 0 ? 1 : -1 };
   }
 
-  _lane(c, rd) { return c.kind === 'moto' ? Math.min(2.2, rd.w / 4 + 0.4) : rd.oneway ? (rd.r.ring ? 0.6 : 0) : Math.min(1.9, rd.w / 4); }
+  _lane(c, rd) { return c.kind === 'bike' ? Math.max(0.6, rd.w / 2 - 0.9) : c.kind === 'moto' ? Math.min(2.2, rd.w / 4 + 0.4) : rd.oneway ? (rd.r.ring ? 0.6 : 0) : Math.min(1.9, rd.w / 4); }
 
   /** like at(), but bends of the polyline are rounded (quadratic Bézier) so the lane never jumps */
   atSmooth(rd, s, off) {
@@ -569,7 +594,7 @@ export class Traffic {
       if (gap > 1e8 && c.next && remaining < 25) {
         for (const o of this.roads[c.next.ri].cars) if (o !== c && o.dir === c.next.dir) gap = Math.min(gap, remaining + o.s - (o.len + c.len) / 2);
       }
-      let target = rd.speed * c.vmax;
+      let target = c.kind === 'bike' ? Math.min(rd.speed, 5.2) * c.vmax : rd.speed * c.vmax;
       if (c.next && remaining < 16) {
         // slow down for the turn: sharper turn -> slower
         const nr = this.roads[c.next.ri];

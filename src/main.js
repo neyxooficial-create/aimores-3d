@@ -10,6 +10,8 @@ import { buildCreeks, creekDetailMask } from './creek.js';
 import { legacy as L } from './legacy/legacy.js';
 import { nextFrame, segDist, tileMeshes } from './util.js';
 import { Tour } from './tour.js';
+import { People } from './people.js';
+import { Life } from './life.js';
 import { Post } from './post.js';
 import { placeLamps, buildLamps, patchTreeNight, patchNightLight } from './lamps.js';
 import { buildTrees } from './trees.js';
@@ -280,8 +282,9 @@ async function main() {
   const traffic = new Traffic(city, T, roadH, day, Q);
   scene.add(traffic.group);
   const trains = new Trains({ city, T, scene, day, sound, Q, legacy: L });
-  // pedestrians removed (they cost a lot of frame time for little gain)
-  const people = { update() {}, mesh: { visible: false } };
+  // pedestrians: few, only near the camera (praça, igreja, Centro), no shadow-map casting
+  const people = Q === 'low' ? { update() {}, mesh: { visible: false } } : new People({ city, T, scene, day, Q });
+  const life = Q === 'low' ? null : new Life({ city, T, scene, day, Q });
   const weather = new Weather({ scene, day, renderer, Q });
   { const ms = []; for (const g of [roads, buildings]) g.traverse(o => { if (o.isMesh) ms.push(o.material); }); weather.addWet(ms); }
   const wsel = $('weather'); if (wsel) wsel.onchange = () => { weather.set(wsel.value); wake(); };
@@ -483,6 +486,7 @@ async function main() {
   document.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => goView(b.dataset.view); });
   const toggle = (id, fn) => { const el = $(id); el.onchange = () => { fn(el.checked); wake(); }; fn(el.checked); };
   toggle('t_cars', v => { traffic.group.visible = v; });
+  toggle('t_people', v => { people.mesh.visible = v; if (life) life.group.visible = v; });
   toggle('t_train', v => { trains.group.userData.off = !v; });
   let labelsOn = true, labelsLow = false, labelsX = false;
   toggle('t_labels', v => { labelsOn = v; labels.setGroupVisible('lbl nb', v && !labelsLow); labels.setGroupVisible('lbl poi', v); });
@@ -575,7 +579,7 @@ async function main() {
   $('trainbtn') && ($('trainbtn').onclick = () => { const p = trains.focus(); flyTo(new THREE.Vector3(p[0], p[1], p[2]), 140, 1.0); });
   $('soundbtn') && ($('soundbtn').onclick = () => { if (sound.on) { sound.stop(); $('soundbtn').textContent = '🔇 Som'; $('soundbtn').classList.remove('on'); } else { sound.start(); $('soundbtn').textContent = '🔊 Som'; $('soundbtn').classList.add('on'); } });
   // adaptive resolution: drop pixel ratio when frames are slow
-  let pr = basePR, slowT = 0, fastT = 0;
+  let pr = basePR, slowT = 0, fastT = 0, lastBellH = null;
   const fpsEl = $('fps');
   if (params.has('fps')) fpsEl.style.display = 'block';
 
@@ -607,9 +611,16 @@ async function main() {
     if (traffic.group.visible) traffic.tick(dt);
     trains.update(dt, day.hours, clockRunning ? clockSpeed : 1, camera);
     people.update(dt, day.hours, camera);
+    if (life) life.update(dt, day.hours, camera);
     { const bl = trains.blockers(); for (let i = 0; i < bl.length; i++) traffic.blockers[i].closed = bl[i].closed; }
     const wx = weather.update(SHOT ? 1 : dt, camera, day.hours, explore.mode ? 30 : camera.position.distanceTo(controls.target));
     sound.update(camera, { night: day.night, urban: 1, rain: wx.rain });
+    // sino da Matriz: Ave-Maria às 6h, 12h e 18h (also when the clock is fast-forwarded)
+    {
+      const hNow = day.hours;
+      if (lastBellH !== null) for (const hb of [6, 12, 18]) if (lastBellH < hb && hNow >= hb && hNow - lastBellH < 1) sound.churchBell(church.center[0], T.at(church.center[0], church.center[1]) + 25, church.center[1], 6);
+      lastBellH = hNow;
+    }
     if (performance.now() - lastTrainUi > 1000) { lastTrainUi = performance.now(); updateTrainUi(); }
     // shadows: refresh lazily on weaker settings
     if (!renderer.shadowMap.autoUpdate) {

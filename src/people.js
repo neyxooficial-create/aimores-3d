@@ -79,7 +79,9 @@ export class People {
   constructor({ city, T, scene, day, Q }) {
     this.T = T; this.day = day;
     const R = this.R = rng(31337);
-    const N = { low: 70, medium: 170, high: 300, ultra: 420 }[Q];
+    // light: few people, mostly where life is (Centro, praça, igreja), drawn only near the camera
+    const N = { low: 0, medium: 70, high: 110, ultra: 150 }[Q];
+    this.radius = { low: 0, medium: 160, high: 200, ultra: 240 }[Q];
     // ------------------------------------------------ attraction points (where people go)
     const attract = [];
     for (const p of city.places || []) {
@@ -110,7 +112,7 @@ export class People {
         if (dmin < 80) a += w * (1 - dmin / 80);
       }
       const centro = r.n && /Pedro Nolasco|Américo|Americo|Raul Soares|Getúlio|Bias Fortes|Antônio Polastri/.test(r.n);
-      const base = (r.s === 'dirt' ? 0.05 : 0.25) + (centro ? 2 : 0) + (r.hw === 'tertiary' ? 0.4 : 0);
+      const base = (r.s === 'dirt' ? 0.02 : 0.08) + (centro ? 3 : 0) + (r.hw === 'tertiary' ? 0.3 : 0);
       const wgt = L * (base + a * 0.35);
       for (const side of [-1, 1]) this.lanes.push({ pts, cum, L, off: side * ((r.w || 6) / 2 + 1.0), w: wgt / 2 });
     }
@@ -120,7 +122,7 @@ export class People {
     this.people = [];
     const bars = attract.filter(a => a[3] === 'alimentacao' && /bar|restaurant|eatery/.test(a[4] || ''));
     for (let i = 0; i < N; i++) {
-      const kind = i < N * 0.78 ? 'walk' : i < N * 0.9 ? 'plaza' : 'stand';
+      const kind = i < N * 0.6 ? 'walk' : i < N * 0.85 ? 'plaza' : 'stand';
       const p = { kind, rank: R(), phase: R() * 6.28, speed: 1.05 + R() * 0.45, x: 0, z: 0, yaw: 0, wait: 0 };
       if (kind === 'walk') { p.lane = pickLane(); p.s = R() * p.lane.L; p.dir = R() < 0.5 ? 1 : -1; }
       else if (kind === 'plaza') { p.target = null; this._plazaPoint(p, plaza); p.x = p.tx; p.z = p.tz; }
@@ -150,7 +152,7 @@ export class People {
     geo.setAttribute('iPhase', new THREE.InstancedBufferAttribute(phase, 1));
     this.mesh = new THREE.InstancedMesh(geo, personMaterial(day.uniforms.uTime), n);
     this.mesh.name = 'pessoas';
-    this.mesh.castShadow = Q !== 'low'; this.mesh.receiveShadow = true;
+    this.mesh.castShadow = false; this.mesh.receiveShadow = true; // moving casters would need the shadow map every frame
     this.mesh.frustumCulled = false;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(this.mesh);
@@ -180,7 +182,10 @@ export class People {
   }
 
   update(dt, hours, camera) {
-    if (!this.mesh.visible) return;
+    if (!this.mesh.visible || !this.people.length) return;
+    // only simulate / draw people close to what the camera looks at
+    const cx = camera.position.x, cz = camera.position.z, R2 = this.radius * this.radius;
+    const high = camera.position.y - this.T.at(cx, cz) > 120;
     const life = streetLife(hours);
     const { M, q, v, s, up } = this;
     const tmp = {};
@@ -191,7 +196,11 @@ export class People {
       let active;
       if (p.kind === 'stand') active = p.evening ? evening && p.rank < 0.9 : p.rank < life * 0.9 && hours > 7 && hours < 19;
       else active = p.rank < life;
-      if (!active) { this.mesh.setMatrixAt(k, zero); continue; }
+      if (!active || high || (p.x - cx) * (p.x - cx) + (p.z - cz) * (p.z - cz) > R2) {
+        // far away: keep them walking cheaply (no matrices) so they are spread out when we arrive
+        if (p.kind === 'walk' && p.lane) { p.s += p.dir * p.speed * dt; if (p.s < 0 || p.s > p.lane.L) { p.dir = -p.dir; p.s = Math.max(0, Math.min(p.lane.L, p.s)); } if (!p.x) { this._lanePos(p.lane, p.s, tmp); p.x = tmp.x; p.z = tmp.z; } else if (k % 30 === Math.floor(this._f || 0) % 30) { this._lanePos(p.lane, p.s, tmp); p.x = tmp.x; p.z = tmp.z; } }
+        this.mesh.setMatrixAt(k, zero); continue;
+      }
       if (p.kind === 'walk') {
         if (p.wait > 0) p.wait -= dt;
         else {
@@ -216,6 +225,7 @@ export class People {
       const moving = p.kind !== 'stand' && !(p.wait > 0);
       this.misc.array[k * 4 + 3] = moving ? p.speed / 1.25 : 0;
     }
+    this._f = (this._f || 0) + 1;
     this.mesh.instanceMatrix.needsUpdate = true;
     this.misc.needsUpdate = true;
   }
