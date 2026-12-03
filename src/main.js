@@ -9,6 +9,7 @@ import { buildCreeks, creekDetailMask } from './creek.js';
 import { legacy as L } from './legacy/legacy.js';
 import { nextFrame, segDist, tileMeshes } from './util.js';
 import { Tour } from './tour.js';
+import { Post } from './post.js';
 import { placeLamps, buildLamps, patchTreeNight, patchNightLight } from './lamps.js';
 import { buildTrees } from './trees.js';
 import { buildRoads, asphaltTexture, settTexture, retainingWallTexture } from './roads.js';
@@ -527,7 +528,24 @@ async function main() {
   $('layersbtn').onclick = () => { $('optbtn').click(); };
   if (isMobile) panel.classList.add('closed');
   $('helpbtn').onclick = () => $('help').classList.toggle('show');
-  addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); wake(); });
+  // Ultra: ambient occlusion + night bloom (can be switched off in Opções; turns itself off if slow)
+  let post = null;
+  const postWanted = () => Q === 'ultra' && localStorage.getItem('aimores3d_fx') !== '0';
+  const fxEl = $('t_fx');
+  if (fxEl) {
+    fxEl.parentElement.style.display = Q === 'ultra' ? '' : 'none';
+    fxEl.checked = postWanted();
+    fxEl.onchange = () => { localStorage.setItem('aimores3d_fx', fxEl.checked ? '1' : '0'); if (fxEl.checked && !post) makePost(); if (post) post.enabled = fxEl.checked; wake(); };
+  }
+  const makePost = () => {
+    try {
+      post = new Post(renderer, scene, camera);
+      post.setSize(innerWidth, innerHeight, renderer.getPixelRatio());
+      post.onTooSlow = () => { if (renderer.getPixelRatio() <= 1) { post.enabled = false; if (fxEl) fxEl.checked = false; markers.toast && markers.toast('Efeitos do Ultra desligados para ficar mais leve (Opções)'); } };
+    } catch (e) { console.warn('pós-processamento indisponível', e); post = null; }
+  };
+  if (postWanted()) makePost();
+  addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); if (post) post.setSize(innerWidth, innerHeight, renderer.getPixelRatio()); wake(); });
 
   // ---------------------------------------------------------------------------- loop
   const clock = new THREE.Clock();
@@ -602,7 +620,7 @@ async function main() {
       }
     }
     markers.tickScale(camera);
-    renderer.render(scene, camera);
+    if (post && post.enabled) post.render(dt, day.night); else renderer.render(scene, camera);
     // neighbourhood names only from above (they clutter the view at street level)
     const lowCam = !!explore.mode || (tour.on && tour.view === 0) || (camera.position.distanceTo(controls.target) < 140 && camera.position.y - gy < 60);
     if (lowCam !== labelsLow) { labelsLow = lowCam; if (labelsOn) labels.setGroupVisible('lbl nb', !lowCam); }
@@ -614,8 +632,8 @@ async function main() {
     // adaptive pixel ratio
     if (!SHOT) {
       if (dt > 0.045) { slowT += dt; fastT = 0; } else if (dt < 0.022) { fastT += dt; slowT = 0; }
-      if (slowT > 2 && pr > 0.75) { pr = Math.max(0.75, pr - 0.25); renderer.setPixelRatio(pr); slowT = 0; }
-      if (fastT > 6 && pr < basePR) { pr = Math.min(basePR, pr + 0.25); renderer.setPixelRatio(pr); fastT = 0; }
+      if (slowT > 2 && pr > 0.75) { pr = Math.max(0.75, pr - 0.25); renderer.setPixelRatio(pr); if (post) post.setSize(innerWidth, innerHeight, pr); slowT = 0; }
+      if (fastT > 6 && pr < basePR) { pr = Math.min(basePR, pr + 0.25); renderer.setPixelRatio(pr); if (post) post.setSize(innerWidth, innerHeight, pr); fastT = 0; }
       if (fpsEl.style.display === 'block') fpsEl.textContent = `${(1 / Math.max(dt, 1e-3)).toFixed(0)} fps · pr ${pr} · ${renderer.info.render.calls} calls · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tris`;
     }
   }

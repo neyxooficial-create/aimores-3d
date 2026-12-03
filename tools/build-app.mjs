@@ -13,6 +13,7 @@ for (const f of fs.readdirSync('data').sort()) h.update(f).update(fs.readFileSyn
 const dataVersion = h.digest('hex').slice(0, 10);
 const res = await build({
   entryPoints: ['src/main.js'],
+  alias: { postprocessing: './src/stub-postprocessing.js' },
   bundle: true,
   format: 'iife',
   target: ['es2020', 'safari14'],
