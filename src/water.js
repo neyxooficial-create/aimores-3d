@@ -38,6 +38,7 @@ const frag = /* glsl */`
 #include <fog_pars_fragment>
 uniform sampler2D nTex;
 uniform sampler2D depthTex;   // city terrain: r = (h - level + 6) / 12
+uniform sampler2D satTex;     // satellite photo of the map (white = rapids)
 uniform vec4 depthBox;        // xmin, zmin, 1/width, 1/depth
 uniform sampler2D maskTex;    // lake mask over [-maskR, maskR]^2
 uniform float maskR;
@@ -105,6 +106,19 @@ void main() {
 #ifdef FLOW
   foam = max(foam, vShore * smoothstep(0.45, 0.75, foamN));
 #endif
+#ifdef SAT
+  {
+    // corredeiras: where the photo shows white water, animated foam streaming downriver
+    vec3 sc = texture2D(satTex, vec2(duv.x, 1.0 - duv.y)).rgb;
+    float white = smoothstep(0.28, 0.5, min(sc.r, min(sc.g, sc.b)));
+    float fn1 = texture2D(nTex, vW.xz / 2.3 + vec2(time * 0.35, time * 0.11)).r;
+    float fn2 = texture2D(nTex, vW.xz / 5.1 - vec2(time * 0.21, -time * 0.17)).g;
+    float rap = white * smoothstep(0.35, 0.75, fn1 * 0.6 + fn2 * 0.6);
+    foam = max(foam, rap);
+    // the photo's own tint for the water channels (green-brown of the Rio Doce)
+    col = mix(col, col * (0.75 + 0.6 * sc / max(dot(sc, vec3(0.33)), 0.02) * 0.33), 0.35);
+  }
+#endif
   col = mix(col, vec3(0.86, 0.88, 0.86) * (0.15 + 0.85 * day), foam * 0.65);
   float alpha = mix(0.62, 0.95, df);
   alpha = max(alpha, foam * 0.8);
@@ -126,11 +140,13 @@ export function makeWaterMaterial(day, opts = {}) {
   if (opts.depthTex) defines.DEPTH = 1;
   if (opts.maskTex) defines.MASK = 1;
   if (opts.flow) defines.FLOW = 1;
+  if (opts.satTex && opts.depthTex) defines.SAT = 1;
   const m = new THREE.ShaderMaterial({
     vertexShader: vert, fragmentShader: frag, defines, transparent: true, depthWrite: false, fog: true,
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
       nTex: { value: waterNormalTexture() },
       depthTex: { value: opts.depthTex || null }, depthBox: { value: opts.depthBox || new THREE.Vector4() },
+      satTex: { value: opts.satTex || null },
       maskTex: { value: opts.maskTex || null }, maskR: { value: opts.maskR || 3600 },
       level: { value: opts.level || 0 }, flowSpeed: { value: opts.flowSpeed || 0.5 },
       deepCol: { value: new THREE.Color(opts.deep ?? 0x1d3a34) }, shallowCol: { value: new THREE.Color(opts.shallow ?? 0x4f6a52) },
@@ -164,7 +180,7 @@ export function makeDepthTexture(T, level) {
 }
 
 /** Rio Doce inside the map (pre-triangulated polygon at the water level). */
-export function buildRiver(meshes, T, day) {
+export function buildRiver(meshes, T, day, satTex = null) {
   const tri = meshes.m_water;
   if (!tri) return null;
   const n = tri.length / 2;
@@ -179,7 +195,7 @@ export function buildRiver(meshes, T, day) {
   g.computeBoundingSphere();
   const depthTex = makeDepthTexture(T, T.WL);
   const mat = makeWaterMaterial(day, {
-    level: T.WL, depthTex,
+    level: T.WL, depthTex, satTex,
     depthBox: new THREE.Vector4(T.XMIN, T.ZMIN, 1 / (T.XMAX - T.XMIN), 1 / (T.ZMAX - T.ZMIN)),
     deep: 0x2a3f30, shallow: 0x5d6a4a,
   });

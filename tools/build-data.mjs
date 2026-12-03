@@ -16,6 +16,7 @@ import { buildWater } from './water.mjs';
 import { fixBuildings, corridorGrid, cutCorridors, bbox as bboxOf } from './buildings-fix.mjs';
 import { buildTour } from './tour.mjs';
 import { buildLanduse } from './landuse.mjs';
+import { buildRocks } from './rocks.mjs';
 import {
   area, centroid, cleanRing, minAreaRect, extentsAt, diff90, rectPoly, rotate, selfIntersects,
   segPointDist, Grid, round, dist, pointInPoly,
@@ -698,6 +699,13 @@ makeRoundabouts(meshArr);
   const t = buildTour(city.roads, C.meta, [-822, -180]);
   city.tour = t.pts;
   log('tour', t.stats);
+}
+{
+  // pedras do Rio Doce (matacões nas bordas dos canais, nas corredeiras e sobre o lajedo)
+  const { data: rgb, info } = await sharp(path.join(SRC, 'ground.jpg')).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const r = buildRocks(C.meta, rgb, info.width, info.height, meshArr.m_water, hAt, C.meta.WL, { max: 5000 });
+  city.rocks = r.rocks;
+  log('rocks', r.stats);
 }
 fs.writeFileSync(path.join(OUT, 'city.json'), JSON.stringify(city));
 const sections = [];

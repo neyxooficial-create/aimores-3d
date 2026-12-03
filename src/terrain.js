@@ -123,11 +123,12 @@ export function buildTerrain(T, groundTex, Q, renderer, detailMask = null, landu
     sh.uniforms.gDetail = { value: detail };
     sh.uniforms.gLand = { value: landuse };
     sh.uniforms.gBox = { value: new THREE.Vector4(XMIN, ZMIN, XMAX - XMIN, ZMAX - ZMIN) };
+    sh.uniforms.gWL = { value: T.WL };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nuniform sampler2D gDetail;' + (landuse ? '\n#define HAS_LAND\nuniform sampler2D gLand;\nuniform vec4 gBox;' : ''))
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nuniform sampler2D gDetail;\nuniform float gWL;' + (landuse ? '\n#define HAS_LAND\nuniform sampler2D gLand;\nuniform vec4 gBox;' : ''))
       .replace('#include <normal_fragment_maps>', `
 #ifdef USE_NORMALMAP_TANGENTSPACE
   {
@@ -164,6 +165,20 @@ export function buildTerrain(T, groundTex, Q, renderer, detailMask = null, landu
     diffuseColor.rgb *= mix(1.0, d3.b * 2.0, 0.18);
     float hp = d2.g * 2.0 - 1.0;
     diffuseColor.rgb *= mix(vec3(1.0 + 0.06 * hp, 1.0 - 0.02 * hp, 1.0 - 0.06 * hp), vec3(1.0 + 0.10 * hp, 1.0 + 0.04 * hp, 1.0 - 0.12 * hp), veg);
+    // Rio Doce: the riverbed is a granite lajedo — grey-beige rock with cracks, darker and wet
+    // close to the water line (only where the photo is not vegetation)
+    {
+      float rb = (1.0 - veg) * (1.0 - smoothstep(gWL + 5.0, gWL + 9.0, vWPos.y));
+      if (rb > 0.01) {
+        float lb2 = dot(base, vec3(0.3, 0.59, 0.11));
+        vec3 gran = mix(vec3(0.36, 0.33, 0.29), vec3(0.24, 0.22, 0.2), d3.b) * (0.75 + 0.5 * d1.g) * clamp(lb2 / 0.2, 0.6, 1.4);
+        float crack = 1.0 - smoothstep(0.0, 0.03, abs(d2.g - 0.5)) * (1.0 - smoothstep(60.0, 200.0, dist));
+        gran *= 1.0 - 0.45 * crack;
+        float wet = 1.0 - smoothstep(gWL + 0.1, gWL + 1.2, vWPos.y);
+        gran *= mix(1.0, 0.6, wet);
+        diffuseColor.rgb = mix(diffuseColor.rgb, gran, rb * 0.8);
+      }
+    }
 #ifdef HAS_LAND
     // the ground between the houses: quintal cimentado / terra batida / grama instead of the blurry
     // satellite photo (with its baked-in trees and roofs), fading back to the photo far away
@@ -191,7 +206,7 @@ export function buildTerrain(T, groundTex, Q, renderer, detailMask = null, landu
 #endif
   }`);
   };
-  mat.customProgramCacheKey = () => 'terrain-v6' + (landuse ? 'L' : '');
+  mat.customProgramCacheKey = () => 'terrain-v7' + (landuse ? 'L' : '');
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'terreno';
   mesh.receiveShadow = true;

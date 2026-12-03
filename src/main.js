@@ -5,6 +5,7 @@ import { loadAll } from './data.js';
 import { buildTerrain, buildBackdrop } from './terrain.js';
 import { DayCycle, brasiliaNow } from './sky.js';
 import { buildRiver, buildLakes } from './water.js';
+import { buildRocks } from './rocks.js';
 import { buildCreeks, creekDetailMask } from './creek.js';
 import { legacy as L } from './legacy/legacy.js';
 import { nextFrame, segDist, tileMeshes } from './util.js';
@@ -96,7 +97,8 @@ async function main() {
   scene.add(ground);
   const backdrop = buildBackdrop(T, data.back, data.backTex, Q);
   scene.add(backdrop);
-  const river = buildRiver(data.meshes, T, day);
+  const river = buildRiver(data.meshes, T, day, data.groundTex);
+  scene.add(buildRocks(city, Q));
   if (river) scene.add(river);
   const lakes = buildLakes(city.water, data.waterMask, T, day);
   if (lakes) scene.add(lakes);
