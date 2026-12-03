@@ -14,6 +14,7 @@ import sharp from 'sharp';
 import { buildCreek } from './creek.mjs';
 import { buildWater } from './water.mjs';
 import { fixBuildings, corridorGrid, cutCorridors, bbox as bboxOf } from './buildings-fix.mjs';
+import { buildTour } from './tour.mjs';
 import {
   area, centroid, cleanRing, minAreaRect, extentsAt, diff90, rectPoly, rotate, selfIntersects,
   segPointDist, Grid, round, dist, pointInPoly,
@@ -691,6 +692,12 @@ const meshArr = {};
 for (const [k, [off, n]] of Object.entries(C.meshes)) meshArr[k] = new Float32Array(mbuf.buffer.slice(mbuf.byteOffset + off, mbuf.byteOffset + off + n * 4));
 paveDirtStreets(meshArr);
 makeRoundabouts(meshArr);
+{
+  // tour: one continuous route through every street, starting at the Praça João Pinheiro
+  const t = buildTour(city.roads, C.meta, [-822, -180]);
+  city.tour = t.pts;
+  log('tour', t.stats);
+}
 fs.writeFileSync(path.join(OUT, 'city.json'), JSON.stringify(city));
 const sections = [];
 sections.push({ name: 'height', type: 'i16d', w: C.meta.GW, h: C.meta.GH, data: deltaRows(height, C.meta.GW, C.meta.GH) });

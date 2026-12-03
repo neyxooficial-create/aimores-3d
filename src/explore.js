@@ -17,6 +17,8 @@ export class Explore {
     this.pos = new THREE.Vector3();
     this.vel = new THREE.Vector3();
     this.bob = 0; this.stepAcc = 0;
+    // speed multiplier (HUD button ⏩ and keys + / −): walking 3 m/s × 1, 2, 4, 8
+    this.speedMul = +(localStorage.getItem('aimores3d_spd') || 1) || 1;
     // ---------------------------------------------------- collision: buildings + walls
     this.grid = new SpatialGrid(20);
     for (const b of city.buildings) {
@@ -53,6 +55,7 @@ export class Explore {
     document.body.dataset.xmode = mode;
     this.camDist = 6.5; this.camView = 0;
     if (this.sound && this.sound.ctx && mode === 'drive') this.engine = this.sound.engine();
+    this.cycleSpeed(0);
     this._updateHud(true);
   }
   exit(silent) {
@@ -194,6 +197,21 @@ export class Explore {
     if (this.dom.bHorn) this.dom.bHorn.onclick = () => this.sound && this.sound.carHorn(this.pos.x, this.pos.y + 1, this.pos.z);
     if (this.dom.bCam) this.dom.bCam.onclick = () => { this.camView = (this.camView + 1) % 3; };
     if (this.dom.bExit) this.dom.bExit.onclick = () => this.exit();
+    if (this.dom.bSpeed) this.dom.bSpeed.onclick = () => this.cycleSpeed(1);
+    addEventListener('keydown', e => {
+      if (!this.mode) return;
+      if (e.code === 'Equal' || e.code === 'NumpadAdd') this.cycleSpeed(1, true);
+      if (e.code === 'Minus' || e.code === 'NumpadSubtract') this.cycleSpeed(-1, true);
+    });
+  }
+
+  cycleSpeed(d, clamp = false) {
+    const L = [1, 2, 4, 8];
+    let i = L.indexOf(this.speedMul); if (i < 0) i = 0;
+    i = clamp ? Math.max(0, Math.min(L.length - 1, i + d)) : (i + d + L.length) % L.length;
+    this.speedMul = L[i];
+    localStorage.setItem('aimores3d_spd', this.speedMul);
+    if (this.dom.bSpeed) this.dom.bSpeed.textContent = '⏩ ' + this.speedMul + 'x';
   }
 
   // ======================================================================== collision
@@ -232,7 +250,7 @@ export class Explore {
     const k = this.keys, tch = this.touch;
     if (this.mode === 'walk') {
       const run = k.has('ShiftLeft') || k.has('ShiftRight');
-      const sp = run ? 5.2 : 1.6; // m/s
+      const sp = (run ? 9 : 3) * this.speedMul; // m/s (brisk walk 3 m/s, run 9 m/s) × multiplier
       let f = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0) - tch.my;
       let s = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0) + tch.mx;
       if (k.has('ArrowLeft')) this.yaw -= 1.8 * dt; if (k.has('ArrowRight')) this.yaw += 1.8 * dt;
@@ -240,22 +258,28 @@ export class Explore {
       const fx = Math.sin(this.yaw), fz = -Math.cos(this.yaw), rx = Math.cos(this.yaw), rz = Math.sin(this.yaw);
       const tvx = (fx * f + rx * s) * sp, tvz = (fz * f + rz * s) * sp;
       this.vel.x += (tvx - this.vel.x) * Math.min(1, dt * 8); this.vel.z += (tvz - this.vel.z) * Math.min(1, dt * 8);
-      let nx = this.pos.x + this.vel.x * dt, nz = this.pos.z + this.vel.z * dt;
-      // steps: can't climb more than 0.5 m at once (kerbs ok, walls of the viaduct not)
-      const g0 = this.groundAt(this.pos.x, this.pos.z, this.pos.y), g1 = this.groundAt(nx, nz, this.pos.y);
-      if (g1 - g0 > 0.6) { nx = this.pos.x; nz = this.pos.z; }
-      [nx, nz] = this._collide(nx, nz, RADIUS);
-      if (!this.T.inside(nx, nz, 3)) { nx = this.pos.x; nz = this.pos.z; }
+      // sub-steps so fast walking never tunnels through a wall
+      const steps = Math.max(1, Math.ceil(Math.hypot(this.vel.x, this.vel.z) * dt / 0.3));
+      let nx = this.pos.x, nz = this.pos.z;
+      for (let st = 0; st < steps; st++) {
+        let tx = nx + this.vel.x * dt / steps, tz = nz + this.vel.z * dt / steps;
+        const ga = this.groundAt(nx, nz, this.pos.y), gb = this.groundAt(tx, tz, this.pos.y);
+        if (gb - ga > 0.6) break;
+        [tx, tz] = this._collide(tx, tz, RADIUS);
+        if (!this.T.inside(tx, tz, 3)) break;
+        nx = tx; nz = tz;
+      }
+      // (steps above: can't climb more than 0.6 m at once — kerbs ok, walls of the viaduct not)
       this.pos.x = nx; this.pos.z = nz;
       const g = this.groundAt(nx, nz, this.pos.y);
       this.pos.y += (g - this.pos.y) * Math.min(1, dt * 12);
       const moving = Math.hypot(this.vel.x, this.vel.z);
-      this.bob += moving * dt * (run ? 1.7 : 2.4);
-      const bobY = Math.sin(this.bob * Math.PI) * (run ? 0.06 : 0.035) * Math.min(1, moving / 1.2);
+      this.bob += Math.min(moving, 9) * dt * (run ? 1.1 : 1.6);
+      const bobY = Math.sin(this.bob * Math.PI) * (run ? 0.05 : 0.03) * Math.min(1, moving / 1.2) / Math.sqrt(this.speedMul);
       this.camera.position.set(this.pos.x, this.pos.y + EYE + bobY, this.pos.z);
       this.camera.rotation.set(this.pitch, -this.yaw, 0, 'YXZ');
       this.stepAcc += moving * dt;
-      if (this.stepAcc > (run ? 1.6 : 0.75) && this.sound && this.sound.on) { this.stepAcc = 0; this._footstep(); }
+      if (this.stepAcc > (run ? 1.6 : 0.75) * Math.max(1, this.speedMul) && this.sound && this.sound.on) { this.stepAcc = 0; this._footstep(); }
     } else {
       // ------------------------------------------------ drive
       const gas = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) + Math.max(0, -tch.my);
@@ -265,7 +289,8 @@ export class Explore {
       // steering eases in and is reduced at speed
       const maxSt = CAR.steerMax * (1 - Math.min(0.6, Math.abs(this.speed) / 40));
       this.steer += (steerIn * maxSt - this.steer) * Math.min(1, dt * 5);
-      if (gas > 0) this.speed += CAR.accel * gas * dt * (this.speed < 0 ? 3 : 1);
+      const mul = Math.sqrt(this.speedMul);
+      if (gas > 0) this.speed += CAR.accel * mul * gas * dt * (this.speed < 0 ? 3 : 1);
       if (brk > 0) this.speed -= (this.speed > 0.3 ? CAR.brake : CAR.accel * 0.6) * brk * dt;
       if (hand) this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), CAR.brake * 1.3 * dt);
       this.speed -= this.speed * CAR.drag * dt * 0.3 + Math.sign(this.speed) * Math.min(Math.abs(this.speed), 0.25 * dt);
@@ -273,18 +298,24 @@ export class Explore {
       const fx = Math.sin(this.yaw), fz = -Math.cos(this.yaw);
       const ry = this.pos.y, gF = this.groundAt(this.pos.x + fx * 1.5, this.pos.z + fz * 1.5, ry), gB = this.groundAt(this.pos.x - fx * 1.5, this.pos.z - fz * 1.5, ry);
       this.speed -= (gF - gB) / 3 * 9.8 * 0.35 * dt;
-      this.speed = Math.max(-CAR.maxRev, Math.min(CAR.maxSpeed, this.speed));
+      this.speed = Math.max(-CAR.maxRev, Math.min(CAR.maxSpeed * mul, this.speed));
       // bicycle model
       this.yaw += this.speed / CAR.wheelBase * Math.tan(this.steer) * dt;
-      let nx = this.pos.x + fx * this.speed * dt, nz = this.pos.z + fz * this.speed * dt;
-      const [cx, cz, hit] = this._collide(nx, nz, 1.05);
-      // also probe the nose and the tail
-      const [hx, hz, hit2] = this._collide(nx + fx * 1.4, nz + fz * 1.4, 0.9);
-      const [tx, tz, hit3] = this._collide(nx - fx * 1.4, nz - fz * 1.4, 0.9);
-      if (hit || hit2 || hit3) {
-        nx = cx + (hx - (nx + fx * 1.4)) + (tx - (nx - fx * 1.4)); nz = cz + (hz - (nz + fz * 1.4)) + (tz - (nz - fz * 1.4));
-        if (Math.abs(this.speed) > 4 && this.sound) this._thud();
-        this.speed *= -0.25;
+      // sub-steps of at most 0.8 m so a fast car never passes through a wall
+      const nSub = Math.max(1, Math.ceil(Math.abs(this.speed) * dt / 0.8));
+      let nx = this.pos.x, nz = this.pos.z;
+      for (let sub = 0; sub < nSub; sub++) {
+        nx += fx * this.speed * dt / nSub; nz += fz * this.speed * dt / nSub;
+        const [cx, cz, hit] = this._collide(nx, nz, 1.05);
+        // also probe the nose and the tail
+        const [hx, hz, hit2] = this._collide(nx + fx * 1.4, nz + fz * 1.4, 0.9);
+        const [tx, tz, hit3] = this._collide(nx - fx * 1.4, nz - fz * 1.4, 0.9);
+        if (hit || hit2 || hit3) {
+          nx = cx + (hx - (nx + fx * 1.4)) + (tx - (nx - fx * 1.4)); nz = cz + (hz - (nz + fz * 1.4)) + (tz - (nz - fz * 1.4));
+          if (Math.abs(this.speed) > 4 && this.sound) this._thud();
+          this.speed *= -0.25;
+          break;
+        }
       }
       if (!this.T.inside(nx, nz, 4)) { nx = this.pos.x; nz = this.pos.z; this.speed = 0; }
       this.pos.x = nx; this.pos.z = nz;

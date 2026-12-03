@@ -8,6 +8,7 @@ import { buildRiver, buildLakes } from './water.js';
 import { buildCreeks, creekDetailMask } from './creek.js';
 import { legacy as L } from './legacy/legacy.js';
 import { nextFrame, segDist } from './util.js';
+import { Tour } from './tour.js';
 import { placeLamps, buildLamps, patchTreeNight, patchNightLight } from './lamps.js';
 import { buildTrees } from './trees.js';
 import { buildRoads, asphaltTexture, settTexture, retainingWallTexture } from './roads.js';
@@ -461,8 +462,11 @@ async function main() {
   const streets = new Streets({ city, T, root: $('streets'), flyTo, places });
   const explore = new Explore({
     scene, camera, controls, renderer, T, city, groundAt, sound, streets, day,
-    dom: { hud: $('hud'), pad: $('tpad'), stick: $('tstick'), look: $('tlook'), bGas: $('bGas'), bBrake: $('bBrake'), bLeft: $('bLeft'), bRight: $('bRight'), bRun: $('bRun'), bHorn: $('bHorn'), bCam: $('bCam'), bExit: $('bExit') },
+    dom: { hud: $('hud'), pad: $('tpad'), stick: $('tstick'), look: $('tlook'), bGas: $('bGas'), bBrake: $('bBrake'), bLeft: $('bLeft'), bRight: $('bRight'), bRun: $('bRun'), bHorn: $('bHorn'), bCam: $('bCam'), bExit: $('bExit'), bSpeed: $('bSpeed') },
   });
+  const tour = new Tour({ city, camera, controls, groundAt, streets, day, T, dom: { hud: $('thud'), play: $('tPlay'), speed: $('tSpeed'), cam: $('tCam'), exit: $('tExit'), bar: $('tBar'), fill: $('tFill'), info: $('tInfo'), street: $('tStreet') } });
+  tour.onStart = () => { if (explore.mode) explore.exit(true); anim = null; $('top').classList.remove('open'); $('layers').classList.remove('open'); };
+  $('tourbtn').onclick = () => tour.start();
   $('walkbtn').onclick = () => { if (!sound.on) $('soundbtn').click(); explore.enter('walk'); };
   $('drivebtn').onclick = () => { if (!sound.on) $('soundbtn').click(); explore.enter('drive'); };
 
@@ -564,7 +568,8 @@ async function main() {
       if (k >= 1) anim = null;
     }
     const gy = T.inside(camera.position.x, camera.position.z) ? T.at(camera.position.x, camera.position.z) : backdrop.userData.heightAt(camera.position.x, camera.position.z);
-    if (explore.mode) explore.update(dt);
+    if (tour.on) tour.update(dt);
+    else if (explore.mode) explore.update(dt);
     else {
       controls.update();
       controls.target.clamp(bounds.min, bounds.max);
@@ -589,7 +594,7 @@ async function main() {
     if (!renderer.shadowMap.autoUpdate) {
       frames++;
       const R = day.shadowRadius || 300;
-      const camT = explore.mode ? camera.position : controls.target;
+      const camT = explore.mode || tour.on ? camera.position : controls.target;
       if (shadowDirty || lastShadowT.distanceTo(camT) > R * 0.1 || Math.abs(lastShadowR - R) > R * 0.12 || frames > 900) {
         renderer.shadowMap.needsUpdate = true; shadowDirty = false; frames = 0;
         lastShadowT.copy(camT); lastShadowR = R;
@@ -598,13 +603,13 @@ async function main() {
     markers.tickScale(camera);
     renderer.render(scene, camera);
     // neighbourhood names only from above (they clutter the view at street level)
-    const lowCam = !!explore.mode || (camera.position.distanceTo(controls.target) < 140 && camera.position.y - gy < 60);
+    const lowCam = !!explore.mode || (tour.on && tour.view === 0) || (camera.position.distanceTo(controls.target) < 140 && camera.position.y - gy < 60);
     if (lowCam !== labelsLow) { labelsLow = lowCam; if (labelsOn) labels.setGroupVisible('lbl nb', !lowCam); }
-    const inX = !!explore.mode;
+    const inX = !!explore.mode || tour.on;
     if (inX !== labelsX) { labelsX = inX; if (labelsOn) labels.setGroupVisible('lbl poi', !inX); }
     labels.update(camera, innerWidth, innerHeight);
     places.update(camera, innerWidth, innerHeight);
-    streets.update(camera, innerWidth, innerHeight, lowCam, explore.mode ? 70 : 0);
+    streets.update(camera, innerWidth, innerHeight, lowCam, explore.mode || tour.on ? 70 : 0);
     // adaptive pixel ratio
     if (!SHOT) {
       if (dt > 0.045) { slowT += dt; fastT = 0; } else if (dt < 0.022) { fastT += dt; slowT = 0; }
@@ -618,7 +623,7 @@ async function main() {
   $('loading').classList.add('done');
   window.__ready = true;
   window.__app = {
-    THREE, scene, camera, controls, renderer, city, T, day, traffic, trains, people, weather, sound, explore, groundAt, church, markers, places, goView, flyTo,
+    THREE, scene, camera, controls, renderer, city, T, day, tour, traffic, trains, people, weather, sound, explore, groundAt, church, markers, places, goView, flyTo,
     setTime: h => { day.setTime(h); shadowDirty = true; syncClock(); },
     setCam: (p, t) => { anim = null; controls.target.set(...t); camera.position.set(...p); controls.update(); },
     renderFrame: (n = 1) => { for (let i = 0; i < n; i++) { renderer.shadowMap.needsUpdate = true; frame(); } return true; },
