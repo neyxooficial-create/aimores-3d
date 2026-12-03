@@ -264,7 +264,52 @@ export function buildBackdrop(T, back, backTex, Q) {
   backTex.colorSpace = THREE.SRGBColorSpace;
   backTex.anisotropy = 8;
   backTex.needsUpdate = true;
-  const near = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: backTex, roughness: 1 }));
+  // hills: exposed granite on the steep faces, canopy clumps on the forest, pasture texture, and a
+  // light haze with distance (aerial perspective) so the mountains read as far away
+  const hillDetail = makeDetailTexture(256);
+  const hillsMat = (opts) => {
+    const m = new THREE.MeshStandardMaterial({ roughness: 1, ...opts });
+    m.onBeforeCompile = sh => {
+      sh.uniforms.hDetail = { value: hillDetail };
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vHW;\nvarying vec3 vHN;')
+        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n  vHW = (modelMatrix * vec4(transformed, 1.0)).xyz;\n  vHN = normalize(mat3(modelMatrix) * objectNormal);');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vHW;\nvarying vec3 vHN;\nuniform sampler2D hDetail;')
+        .replace('#include <map_fragment>', `#include <map_fragment>
+  {
+    vec3 base = diffuseColor.rgb;
+    float dist = length(vHW - cameraPosition);
+    float veg = smoothstep(0.002, 0.03, base.g - max(base.r, base.b) * 0.93);
+    vec4 d1 = texture2D(hDetail, vHW.xz / 31.0);
+    vec4 d2 = texture2D(hDetail, vHW.xz / 140.0 + 0.3);
+    vec4 d3 = texture2D(hDetail, vHW.xz / 9.0 + 0.7);
+    float slope = 1.0 - clamp(vHN.y, 0.0, 1.0);
+    // granite outcrops (the pedras of the serras around Aimorés)
+    float rock = smoothstep(0.3, 0.55, slope + (d2.b - 0.5) * 0.25) * (1.0 - veg * 0.5);
+    vec3 granite = vec3(0.32, 0.30, 0.27) * (0.7 + 0.6 * d1.g) * (0.85 + 0.3 * d3.g);
+    granite *= 1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.04, abs(d1.r - 0.5)));   // cracks / streaks
+    // forest canopy: clumps of crowns with dark gaps, fading with distance
+    float near = 1.0 - smoothstep(600.0, 3000.0, dist);
+    float clump = smoothstep(0.35, 0.75, d1.r * 0.6 + d3.r * 0.4);
+    vec3 forest = base * mix(0.62, 1.18, clump);
+    vec3 pasture = base * (0.9 + 0.2 * d3.g) * (0.92 + 0.16 * d2.r);
+    vec3 col = mix(pasture, forest, veg * near);
+    col = mix(col, granite, rock);
+    diffuseColor.rgb = col;
+  }`)
+        .replace('#include <fog_fragment>', `#include <fog_fragment>
+#ifdef USE_FOG
+  {
+    float hd = length(vHW - cameraPosition);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(3500.0, 9000.0, hd) * 0.5);
+  }
+#endif`);
+    };
+    m.customProgramCacheKey = () => 'hills' + (opts.map ? 'm' : 'v');
+    return m;
+  };
+  const near = new THREE.Mesh(geo, hillsMat({ map: backTex }));
   near.receiveShadow = true;
   g.add(near);
 
@@ -292,11 +337,13 @@ export function buildBackdrop(T, back, backTex, Q) {
   const R2 = rng(3);
   for (let k = 0; k < nrm.count; k++) {
     const slope = 1 - nrm.getY(k), t = Math.min(1, Math.max(0, (slope - 0.25) * 3)), j = R2() * 0.04;
-    col.setRGB(0.2 + j, 0.27 + j, 0.13).lerp(rock, t * 0.8);
+    const px = fp[k * 3], pz = fp[k * 3 + 2];
+    const patch = 0.5 + 0.5 * Math.sin(px * 0.0031 + Math.sin(pz * 0.0023) * 2) * Math.sin(pz * 0.0027 + Math.cos(px * 0.0019) * 2);
+    col.setRGB(0.2 + j, 0.27 + j, 0.13).lerp(new THREE.Color(0.34 + j, 0.36 + j, 0.2), patch * 0.55).lerp(rock, t * 0.85);
     fc.push(col.r, col.g, col.b);
   }
   fg.setAttribute('color', new THREE.Float32BufferAttribute(fc, 3));
-  g.add(new THREE.Mesh(fg, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 })));
+  g.add(new THREE.Mesh(fg, hillsMat({ vertexColors: true })));
   g.userData.heightAt = H;
   return g;
 }
