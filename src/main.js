@@ -7,7 +7,7 @@ import { DayCycle, brasiliaNow } from './sky.js';
 import { buildRiver, buildLakes } from './water.js';
 import { buildCreeks, creekDetailMask } from './creek.js';
 import { legacy as L } from './legacy/legacy.js';
-import { nextFrame, segDist } from './util.js';
+import { nextFrame, segDist, tileMeshes } from './util.js';
 import { Tour } from './tour.js';
 import { placeLamps, buildLamps, patchTreeNight, patchNightLight } from './lamps.js';
 import { buildTrees } from './trees.js';
@@ -90,7 +90,8 @@ async function main() {
 
   await say('Montando terreno, rio e serras ao redor…');
   const detailMask = creekDetailMask(city, T);
-  const ground = buildTerrain(T, data.groundTex, Q, renderer, detailMask);
+  if (data.landuse) { const lt = data.landuse; lt.colorSpace = THREE.NoColorSpace; lt.wrapS = lt.wrapT = THREE.ClampToEdgeWrapping; lt.magFilter = THREE.LinearFilter; lt.minFilter = THREE.LinearFilter; lt.generateMipmaps = false; lt.needsUpdate = true; }
+  const ground = buildTerrain(T, data.groundTex, Q, renderer, detailMask, Q === 'low' ? null : data.landuse);
   scene.add(ground);
   const backdrop = buildBackdrop(T, data.back, data.backTex, Q);
   scene.add(backdrop);
@@ -620,6 +621,12 @@ async function main() {
   }
   if (!SHOT) renderer.setAnimationLoop(frame);
 
+  // split the big merged meshes into 650 m tiles: culling for the camera and the shadow pass
+  if (Q !== 'low') {
+    let n = 0;
+    for (const name of ['buildings', 'walls', 'ruas']) { const g = scene.getObjectByName(name); if (g) n += tileMeshes(g, 650); }
+    console.log('tiles', n);
+  }
   $('loading').classList.add('done');
   window.__ready = true;
   window.__app = {

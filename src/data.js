@@ -84,6 +84,7 @@ function parseGeo(bytes, meta) {
       out.meshes[s.name] = f;
     } else if (s.type === 'u8') {
       out[s.name] = new Uint8Array(buf.slice(base + s.off, base + s.off + s.len));
+      if (s.w) out[s.name + 'Size'] = [s.w, s.h];
     } else if (s.type === 'ang8') {
       const a = new Uint8Array(buf, base + s.off, s.len), f = new Float32Array(s.len);
       for (let i = 0; i < s.len; i++) f[i] = a[i] / 256 * Math.PI * 2;
@@ -116,21 +117,23 @@ export async function loadAll(quality, progress) {
     ['city.json', 440e3], ['geo.bin.gz', 641e3],
     [hi ? 'ground-4k.webp' : 'ground-2k.webp', hi ? 1042e3 : 467e3],
     [hi ? 'back-2k.webp' : 'back-1k.webp', hi ? 430e3 : 193e3],
+    ['landuse.webp', 240e3],
   ];
   const total = files.reduce((s, f) => s + f[1], 0);
   let got = 0;
   const onBytes = n => { got += n; progress(Math.min(0.99, got / total)); };
   const v = '?v=' + VERSION;
-  const [cityBytes, geoBytes, ground, back] = await Promise.all([
+  const [cityBytes, geoBytes, ground, back, landuse] = await Promise.all([
     fetchBytes(BASE + files[0][0] + v, onBytes),
     fetchBytes(BASE + files[1][0] + v, onBytes),
     loadTexture(BASE + files[2][0] + v, onBytes),
     loadTexture(BASE + files[3][0] + v, onBytes),
+    loadTexture(BASE + files[4][0] + v, onBytes).catch(() => null),
   ]);
   const city = JSON.parse(new TextDecoder().decode(cityBytes));
   // some servers/CDNs already undo the gzip (Content-Encoding): only gunzip real gzip bytes
   const raw = geoBytes[0] === 0x1f && geoBytes[1] === 0x8b ? gunzipSync(geoBytes) : geoBytes;
   const geo = parseGeo(raw, city.meta);
   const terrain = new Terrain(city.meta, geo.height);
-  return { city, terrain, back: geo.back, meshes: geo.meshes, waterMask: geo.watermask, groundTex: ground, backTex: back };
+  return { city, terrain, back: geo.back, meshes: geo.meshes, waterMask: geo.watermask, landuse, groundTex: ground, backTex: back };
 }

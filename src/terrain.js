@@ -40,7 +40,7 @@ export function makeDetailTexture(size = 256) {
   return t;
 }
 
-export function buildTerrain(T, groundTex, Q, renderer, detailMask = null) {
+export function buildTerrain(T, groundTex, Q, renderer, detailMask = null, landuse = null) {
   const { GW, GH, G, XMIN, XMAX, ZMIN, ZMAX } = T;
   const rtin = new RtinTile(TILE + 1);
   const maxErr = ERR[Q] ?? 0.2;
@@ -121,11 +121,13 @@ export function buildTerrain(T, groundTex, Q, renderer, detailMask = null) {
   }
   mat.onBeforeCompile = sh => {
     sh.uniforms.gDetail = { value: detail };
+    sh.uniforms.gLand = { value: landuse };
+    sh.uniforms.gBox = { value: new THREE.Vector4(XMIN, ZMIN, XMAX - XMIN, ZMAX - ZMIN) };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nuniform sampler2D gDetail;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nuniform sampler2D gDetail;' + (landuse ? '\n#define HAS_LAND\nuniform sampler2D gLand;\nuniform vec4 gBox;' : ''))
       .replace('#include <normal_fragment_maps>', `
 #ifdef USE_NORMALMAP_TANGENTSPACE
   {
@@ -162,9 +164,34 @@ export function buildTerrain(T, groundTex, Q, renderer, detailMask = null) {
     diffuseColor.rgb *= mix(1.0, d3.b * 2.0, 0.18);
     float hp = d2.g * 2.0 - 1.0;
     diffuseColor.rgb *= mix(vec3(1.0 + 0.06 * hp, 1.0 - 0.02 * hp, 1.0 - 0.06 * hp), vec3(1.0 + 0.10 * hp, 1.0 + 0.04 * hp, 1.0 - 0.12 * hp), veg);
+#ifdef HAS_LAND
+    // the ground between the houses: quintal cimentado / terra batida / grama instead of the blurry
+    // satellite photo (with its baked-in trees and roofs), fading back to the photo far away
+    if (dist < 420.0) {
+      vec3 lw = texture2D(gLand, vec2((vWPos.x - gBox.x) / gBox.z, 1.0 - (vWPos.z - gBox.y) / gBox.w)).rgb;
+      float sw = lw.r + lw.g + lw.b;
+      if (sw > 0.01) {
+        vec4 c1 = texture2D(gDetail, vWPos.xz / 2.2 + 0.13);
+        vec4 c2 = texture2D(gDetail, vWPos.xz / 7.0 + 0.53);
+        vec3 cement = vec3(0.42, 0.40, 0.355) * (0.82 + 0.36 * c2.g) * (0.9 + 0.2 * c1.b);
+        cement *= 1.0 - 0.22 * smoothstep(0.58, 0.82, c2.b) - 0.12 * smoothstep(0.6, 0.85, d3.b);
+        vec3 dirt = vec3(0.36, 0.24, 0.14) * (0.66 + 0.68 * (d1.g * 0.6 + c2.g * 0.4)) * (0.9 + 0.2 * d3.b);
+        dirt = mix(dirt, vec3(0.45, 0.40, 0.33), 0.2 * smoothstep(0.62, 0.8, d0.g)); // pebbles
+        vec3 grs = vec3(0.13, 0.20, 0.045) * (0.6 + 0.8 * (d1.r * 0.6 + d2.r * 0.4)) * (0.85 + 0.3 * d3.b);
+        grs = mix(grs, vec3(0.20, 0.20, 0.07), 0.25 * smoothstep(0.55, 0.75, d2.g));            // dry patches
+        vec3 surf = (cement * lw.r + dirt * lw.g + grs * lw.b) / max(sw, 1e-3);
+        float sl = dot(base, vec3(0.3, 0.59, 0.11)), su = dot(surf, vec3(0.3, 0.59, 0.11));
+        // the photo's own colour (beige, reddish, green…) at the brightness of the material
+        surf = mix(surf, base / max(sl, 0.02) * su, 0.45);
+        surf *= mix(1.0, clamp(sl / 0.12, 0.6, 1.25), 0.3);    // keep the photo's shade under trees
+        float k = clamp(sw, 0.0, 1.0) * (1.0 - smoothstep(240.0, 420.0, dist));
+        diffuseColor.rgb = mix(diffuseColor.rgb, surf, k);
+      }
+    }
+#endif
   }`);
   };
-  mat.customProgramCacheKey = () => 'terrain-v5';
+  mat.customProgramCacheKey = () => 'terrain-v6' + (landuse ? 'L' : '');
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'terreno';
   mesh.receiveShadow = true;

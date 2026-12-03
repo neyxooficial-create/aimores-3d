@@ -264,3 +264,55 @@ export function contactShadows(geo, n, opacity = 0.55, pad = 1.18) {
   m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   return m;
 }
+
+// ------------------------------------------------------------------ spatial tiling
+/**
+ * Split every large non-indexed mesh under `root` into square tiles (by triangle centroid) so that
+ * frustum culling works: the main camera skips what is behind it and, above all, the shadow pass
+ * only redraws the tiles around the view (the whole city used to be re-rendered into the shadow
+ * map whenever the camera moved — the hitch while walking / touring).
+ * Meshes are replaced in place by a Group of tile meshes sharing the same material.
+ */
+export function tileMeshes(root, tile = 400, minTris = 4000) {
+  const list = [];
+  root.traverse(o => { if (o.isMesh && !o.isInstancedMesh && o.geometry && !o.geometry.index && o.geometry.attributes.position && o.geometry.attributes.position.count / 3 >= minTris) list.push(o); });
+  let made = 0;
+  for (const m of list) {
+    const g = m.geometry, pos = g.attributes.position, nT = pos.count / 3;
+    g.computeBoundingBox();
+    const bb = g.boundingBox;
+    if (bb.max.x - bb.min.x < tile * 1.2 && bb.max.z - bb.min.z < tile * 1.2) continue;
+    const names = Object.keys(g.attributes);
+    const buckets = new Map();
+    const p = pos.array;
+    for (let t = 0; t < nT; t++) {
+      const i = t * 9;
+      const cx = (p[i] + p[i + 3] + p[i + 6]) / 3, cz = (p[i + 2] + p[i + 5] + p[i + 8]) / 3;
+      const k = Math.floor(cx / tile) + ',' + Math.floor(cz / tile);
+      let b = buckets.get(k); if (!b) buckets.set(k, b = []);
+      b.push(t);
+    }
+    if (buckets.size < 2) continue;
+    const grp = new THREE.Group();
+    grp.name = m.name; grp.userData = m.userData;
+    for (const tris of buckets.values()) {
+      const ng = new THREE.BufferGeometry();
+      for (const n of names) {
+        const a = g.attributes[n], sz = a.itemSize, src = a.array;
+        const dst = new src.constructor(tris.length * 3 * sz);
+        let o = 0;
+        for (const t of tris) { const s0 = t * 3 * sz; for (let k = 0; k < 3 * sz; k++) dst[o++] = src[s0 + k]; }
+        ng.setAttribute(n, new THREE.BufferAttribute(dst, sz, a.normalized));
+      }
+      ng.computeBoundingSphere();
+      const tm = new THREE.Mesh(ng, m.material);
+      tm.castShadow = m.castShadow; tm.receiveShadow = m.receiveShadow; tm.renderOrder = m.renderOrder;
+      tm.customDepthMaterial = m.customDepthMaterial; tm.name = m.name;
+      grp.add(tm); made++;
+    }
+    grp.position.copy(m.position); grp.quaternion.copy(m.quaternion); grp.scale.copy(m.scale);
+    const parent = m.parent; parent.add(grp); parent.remove(m);
+    g.dispose();
+  }
+  return made;
+}

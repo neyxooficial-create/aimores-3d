@@ -15,6 +15,7 @@ import { buildCreek } from './creek.mjs';
 import { buildWater } from './water.mjs';
 import { fixBuildings, corridorGrid, cutCorridors, bbox as bboxOf } from './buildings-fix.mjs';
 import { buildTour } from './tour.mjs';
+import { buildLanduse } from './landuse.mjs';
 import {
   area, centroid, cleanRing, minAreaRect, extentsAt, diff90, rectPoly, rotate, selfIntersects,
   segPointDist, Grid, round, dist, pointInPoly,
@@ -703,6 +704,17 @@ const sections = [];
 sections.push({ name: 'height', type: 'i16d', w: C.meta.GW, h: C.meta.GH, data: deltaRows(height, C.meta.GW, C.meta.GH) });
 sections.push({ name: 'back', type: 'i16d', w: C.meta.BG, h: C.meta.BG, data: deltaRows(back, C.meta.BG, C.meta.BG) });
 sections.push({ name: 'watermask', type: 'u8', w: water.maskSize, h: water.maskSize, data: water.mask });
+{
+  // uso do solo (quintal cimentado / terra / grama) for the ground near the camera
+  const { data: rgb, info } = await sharp(path.join(SRC, 'ground.jpg')).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const lu = buildLanduse(C.meta, rgb, info.width, info.height, city.buildings, city.roads);
+  // RGB = weights already multiplied by "urban" (what is left keeps the satellite); lossless WebP
+  // without alpha (browsers would premultiply an alpha channel and spoil the weights)
+  const px = Buffer.alloc(lu.W * lu.H * 3);
+  for (let i = 0; i < lu.W * lu.H; i++) { const u = lu.data[i * 4 + 3] / 255; for (let k = 0; k < 3; k++) px[i * 3 + k] = Math.round(lu.data[i * 4 + k] * u / 17) * 17; }
+  await sharp(px, { raw: { width: lu.W, height: lu.H, channels: 3 } }).webp({ lossless: true, effort: 6 }).toFile(path.join(OUT, 'landuse.webp'));
+  log('landuse', lu.W, 'x', lu.H, lu.stats, fs.statSync(path.join(OUT, 'landuse.webp')).size, 'bytes');
+}
 for (const [k, f] of Object.entries(meshArr)) {
   const n = f.length;
   if (!n) continue;
