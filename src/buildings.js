@@ -141,18 +141,30 @@ export function buildBuildings(city, T, opts = {}) {
     for (const s of rg.query(x, z, rad)) { const d = segDist(x, z, s.ax, s.az, s.bx, s.bz).d - s.hw; if (d < best.d) best = { d, main: s.main }; }
     return best;
   };
-  // places inside buildings -> real shop signs
+  // real shop signs: every named place goes to the building it is in, or else the closest building
+  // within 25 m that has no sign yet (map points often fall on the sidewalk in front of the shop)
   const signNames = [], signOf = new Map();
+  const distPoly = (x, z, p) => {
+    let ins = false, d = 1e9;
+    for (let a = 0, c = p.length - 1; a < p.length; c = a++) {
+      if ((p[a][1] > z) !== (p[c][1] > z) && x < (p[c][0] - p[a][0]) * (z - p[a][1]) / (p[c][1] - p[a][1]) + p[a][0]) ins = !ins;
+      d = Math.min(d, segDist(x, z, p[a][0], p[a][1], p[c][0], p[c][1]).d);
+    }
+    return ins ? 0 : d;
+  };
   for (const pl of places) {
     const [name, x, z, group] = pl;
-    if (['igrejas', 'publico', 'educacao'].includes(group)) continue;
+    if (group === 'igrejas') continue;
+    const cand = [];
     for (let bi = 0; bi < city.buildings.length; bi++) {
       const p = city.buildings[bi].p;
-      if (Math.abs(p[0][0] - x) > 50 || Math.abs(p[0][1] - z) > 50) continue;
-      let inside = false;
-      for (let a = 0, c = p.length - 1; a < p.length; c = a++) if ((p[a][1] > z) !== (p[c][1] > z) && x < (p[c][0] - p[a][0]) * (z - p[a][1]) / (p[c][1] - p[a][1]) + p[a][0]) inside = !inside;
-      if (inside && !signOf.has(bi)) { signOf.set(bi, signNames.length); signNames.push(name.length > 30 ? name.slice(0, 29) + '…' : name); break; }
+      if (Math.abs(p[0][0] - x) > 60 || Math.abs(p[0][1] - z) > 60) continue;
+      const d = distPoly(x, z, p);
+      if (d < 25) cand.push([d, bi]);
     }
+    cand.sort((a, b) => a[0] - b[0]);
+    const pick = cand.find(([, bi]) => !signOf.has(bi));
+    if (pick) { signOf.set(pick[1], signNames.length); signNames.push(name.length > 30 ? name.slice(0, 29) + '…' : name); }
   }
   const signs = signNames.length ? makeSignAtlas(signNames) : null;
 
